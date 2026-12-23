@@ -1,18 +1,9 @@
 const { EmbedBuilder } = require("discord.js");
 const { WEBSITE_URL } = require("./config");
-const {
-  getGuildConfig,
-  getGuildsWithMemberCount,
-  getGuildsWithWelcome,
-} = require("./lib/guildConfig");
-
-const MEMBER_COUNT_INTERVAL_MS = 10 * 60 * 1000;
+const { getGuildConfig, getGuildsWithWelcome } = require("./lib/guildConfig");
 
 /** guildId → members already fetched into cache */
 const membersFetchedByGuild = new Set();
-/** guildIds that need a member-count channel rename */
-const dirtyGuildIds = new Set();
-let intervalStarted = false;
 
 function formatFooterDate(date = new Date()) {
   return new Intl.DateTimeFormat("en-GB", {
@@ -39,58 +30,9 @@ async function ensureMembersCached(guild) {
   membersFetchedByGuild.add(guild.id);
 }
 
-async function updateOneMemberCountChannel(client, cfg, { force = false } = {}) {
-  const guildId = cfg.guildId;
-  if (!force && !dirtyGuildIds.has(guildId)) return;
-
-  const channel = await client.channels.fetch(cfg.memberCountChannelId);
-  if (!channel?.guildId || channel.guildId !== guildId) {
-    console.error(`❌ ערוץ חברים לא תקין: ${cfg.memberCountChannelId} (guild ${guildId})`);
-    return;
-  }
-
-  await ensureMembersCached(channel.guild);
-  const count = humanMemberCount(channel.guild);
-  const newName = `👪 ${count} משתמשים`;
-
-  dirtyGuildIds.delete(guildId);
-  if (channel.name === newName) return;
-
-  await channel.setName(newName);
-  console.log(`✅ ערוץ חברים עודכן (${guildId}): ${newName}`);
-}
-
-async function updateMemberCountChannel(client, { force = false } = {}) {
+async function logWelcomeChannelTargets() {
   try {
-    const guilds = await getGuildsWithMemberCount();
-    if (!guilds.length) {
-      if (force) console.warn("⚠️ אין memberCountChannelId ב-GuildConfig — דילוג על עדכון ערוץ חברים");
-      return;
-    }
-
-    for (const cfg of guilds) {
-      try {
-        await updateOneMemberCountChannel(client, cfg, { force });
-      } catch (err) {
-        dirtyGuildIds.add(cfg.guildId);
-        console.error(`❌ שגיאה בעדכון ערוץ חברים (${cfg.guildId}):`, err.message);
-      }
-    }
-  } catch (err) {
-    console.error("❌ שגיאה בעדכון ערוצי חברים:", err.message);
-  }
-}
-
-function markMemberCountDirty(guildId) {
-  if (guildId) dirtyGuildIds.add(guildId);
-}
-
-async function logMemberChannelTargets() {
-  try {
-    const [welcomeGuilds, memberGuilds] = await Promise.all([
-      getGuildsWithWelcome(),
-      getGuildsWithMemberCount(),
-    ]);
+    const welcomeGuilds = await getGuildsWithWelcome();
 
     if (!welcomeGuilds.length) {
       console.warn("⚠️ אין שרתים עם welcomeChannelId — הודעות ברוך הבא לא יישלחו");
@@ -99,34 +41,16 @@ async function logMemberChannelTargets() {
         console.log(`👋 welcome (DB): guild=${cfg.guildId} channel=${cfg.welcomeChannelId}`);
       }
     }
-
-    if (!memberGuilds.length) {
-      console.warn("⚠️ אין שרתים עם memberCountChannelId — ערוץ חברים לא יעודכן");
-    } else {
-      for (const cfg of memberGuilds) {
-        console.log(`👪 members (DB): guild=${cfg.guildId} channel=${cfg.memberCountChannelId}`);
-      }
-    }
   } catch (err) {
-    console.error("❌ לא ניתן לטעון הגדרות welcome/members:", err.message);
+    console.error("❌ לא ניתן לטעון הגדרות welcome:", err.message);
   }
 }
 
 function setupWelcome(client) {
-  if (!intervalStarted) {
-    intervalStarted = true;
-    setInterval(() => {
-      updateMemberCountChannel(client).catch((err) => {
-        console.error("❌ שגיאה בעדכון ערוץ חברים:", err.message);
-      });
-    }, MEMBER_COUNT_INTERVAL_MS);
-  }
-
-  logMemberChannelTargets().catch(() => {});
+  logWelcomeChannelTargets().catch(() => {});
 
   client.on("guildMemberAdd", async (member) => {
     console.log(`👤 guildMemberAdd: ${member.user.tag} → guild ${member.guild.id}`);
-    markMemberCountDirty(member.guild.id);
 
     try {
       const cfg = await getGuildConfig(member.guild.id);
@@ -172,10 +96,6 @@ function setupWelcome(client) {
       console.error("❌ שגיאה בהודעת ברוך הבא:", err.message);
     }
   });
-
-  client.on("guildMemberRemove", (member) => {
-    markMemberCountDirty(member.guild.id);
-  });
 }
 
-module.exports = { updateMemberCountChannel, setupWelcome };
+module.exports = { setupWelcome };

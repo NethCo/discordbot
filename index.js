@@ -8,7 +8,7 @@ const { syncCharacterStats } = require("./syncStats");
 const { updateLivesMessage } = require("./lives");
 const { watchPendingCharacters, watchDMScreenshots, watchHandledRequests } = require("./verification");
 const { handleInteractions } = require("./interactions");
-const { updateMemberCountChannel, setupWelcome } = require("./welcome");
+const { setupWelcome } = require("./welcome");
 const { migrateLegacyEnvConfig, getGuildsWithStatusChannel } = require("./lib/guildConfig");
 const { handleMsilCommand } = require("./msil");
 const { watchMagazinePublishes, drainPendingMagazineNotifies } = require("./magazine");
@@ -211,8 +211,13 @@ client.once(Events.ClientReady, async () => {
 
     const syncStatus = await BotSync.findById("syncStatus").lean();
 
-    if (isStale(syncStatus?.rankingsLastSyncAt, PLAYER_SYNC_MAX_AGE_MS)) {
-      console.log("🔄 עדכון שחקנים בסטארטאפ (עברו יותר מ-24 שעות מאז העדכון האחרון)");
+    const rankingsSyncFailed = syncStatus?.rankingsLastSyncResult === "error";
+    if (isStale(syncStatus?.rankingsLastSyncAt, PLAYER_SYNC_MAX_AGE_MS) || rankingsSyncFailed) {
+      console.log(
+        rankingsSyncFailed
+          ? "🔄 עדכון שחקנים בסטארטאפ (הסנכרון האחרון נכשל)"
+          : "🔄 עדכון שחקנים בסטארטאפ (עברו יותר מ-24 שעות מאז העדכון האחרון)",
+      );
       await syncCharacterStats();
       await updateLeaderboard(client);
     } else {
@@ -240,10 +245,6 @@ client.once(Events.ClientReady, async () => {
       console.log("⏭️ דילוג על עדכון ערוץ סטטוס בסטארטאפ — עודכן לאחרונה תוך 24 שעות");
     }
     scheduleDailyStatusRefresh();
-
-    updateMemberCountChannel(client, { force: true }).catch((err) => {
-      console.error("❌ שגיאה בעדכון ערוץ חברים בסטארטאפ:", err.message);
-    });
   } catch (err) {
     console.error("❌ startup failed:", err);
   }
